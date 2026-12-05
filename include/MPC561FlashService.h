@@ -38,6 +38,7 @@ namespace E38
         static constexpr std::uint32_t FlashSize = 0x00200000U;
         static constexpr std::uint8_t BlockCount = 46U;
         static constexpr std::size_t MaximumWriteLength = 4096U;
+        static constexpr std::size_t ProgramQueueSlots = 17U;
         static constexpr std::size_t HashBytesPerService = 256U;
         struct Block { std::uint32_t Address; std::uint32_t Length; };
 
@@ -72,7 +73,7 @@ namespace E38
         };
 
         MPC561FlashIO& _io;
-        ProgramRequest _programs[2];
+        ProgramRequest _programs[ProgramQueueSlots];
         EraseRequest _erases[BlockCount];
         std::size_t _programHead = 0, _programCount = 0;
         std::size_t _eraseHead = 0, _eraseCount = 0;
@@ -81,7 +82,7 @@ namespace E38
         std::uint32_t _savedBR0 = 0;
         std::uint8_t _savedGPIO = 0;
         bool _commandMode = false, _probed = false, _supported = false;
-        bool _failed = false, _wordPending = false;
+        bool _failed = false, _wordPending = false, _unlockBypass = false;
         std::uint32_t _word = 0, _pollsRemaining = 0;
         std::size_t _offset = 0, _statusCalls = 0;
         bool _inventory = false;

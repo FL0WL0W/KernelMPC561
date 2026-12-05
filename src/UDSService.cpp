@@ -455,8 +455,8 @@ namespace E78
 			_download.PreviousBlockComplete = previousBlockComplete;
 			_download.PreviousBlockSuccessful = previousBlockSuccessful;
 			_download.NextBlockSequenceCounter = counter;
-			// The flash writer owns one active and one waiting buffer. Keep the
-			// transfer alive so the client can retry if both are occupied.
+			// Keep the transfer alive so the client can retry when the flash
+			// writer's bounded request queue is full.
 			SendNegative(send, 0x36U, 0x21U);
 			return length;
 		}

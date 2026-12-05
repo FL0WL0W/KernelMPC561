@@ -21,7 +21,7 @@ struct Device : E38::MPC561FlashIO
     std::uint8_t GPIO = 0xA1U;
     bool AutoSelect = false, Armed = false, ProgramTimeout = false;
     bool EraseTimeout = false, EraseError = false, PartialErase = false;
-    bool Erasing = false;
+    bool Erasing = false, Bypass = false, BypassReset = false, HoldErase = false;
     unsigned EraseStage = 0;
     unsigned Programs = 0, Erases = 0;
     unsigned HashReads[MPC561FlashService::BlockCount] = {};
@@ -38,7 +38,7 @@ struct Device : E38::MPC561FlashIO
             if (address == 0x3CU) return 1U;
         }
         if (Erasing && EraseError) return 0x00200020U;
-        if (Erasing && EraseTimeout) return 0U;
+        if (Erasing && (EraseTimeout || HoldErase)) return 0U;
         CHECK(address <= Memory.size() - 4U);
         return (std::uint32_t(Memory[address]) << 24U) |
                (std::uint32_t(Memory[address + 1]) << 16U) |
@@ -58,6 +58,17 @@ struct Device : E38::MPC561FlashIO
             if (!ProgramTimeout)
                 for (unsigned i = 0; i < 4U; ++i)
                     Memory.at(address + i) &= static_cast<std::uint8_t>(value >> (24U - 8U * i));
+            return;
+        }
+        if (Bypass)
+        {
+            if (BypassReset)
+            {
+                CHECK(value == 0U);
+                Bypass = false; BypassReset = false;
+            }
+            else if (value == 0x90U) BypassReset = true;
+            else { CHECK(value == 0xA0U); Armed = true; }
             return;
         }
         if (address == 0U && value == 0xF0U)
@@ -81,7 +92,7 @@ struct Device : E38::MPC561FlashIO
         if (address == 0xAA8U && value == 0x55U) { EraseStage = EraseStage == 4U ? 5U : 2U; return; }
         CHECK(address == 0x1554U && EraseStage == 2U);
         if (value == 0x90U) AutoSelect = true;
-        else if (value == 0xA0U) Armed = true;
+        else if (value == 0x20U) Bypass = true;
         else CHECK(value == 0x80U);
         EraseStage = value == 0x80U ? 3U : 0U;
     }
@@ -94,7 +105,7 @@ struct Device : E38::MPC561FlashIO
     }
     const volatile std::uint8_t* ReadPointer(std::uint32_t address) override
     {
-        CHECK(!AutoSelect && !Erasing && !Armed);
+        CHECK(!AutoSelect && !Erasing && !Armed && !Bypass);
         CHECK(address < Memory.size());
         for (unsigned i = 0; i < MPC561FlashService::BlockCount; ++i)
         {
@@ -107,7 +118,7 @@ struct Device : E38::MPC561FlashIO
     void Write8(std::uint32_t address, std::uint8_t value) override
     { CHECK(address == 0x2FC028U); GPIO = value; }
     void Synchronize() override {}
-    void CheckRestored() { CHECK(BR0 == 0x149U); CHECK(GPIO == 0xA1U); CHECK(!AutoSelect && !Erasing); }
+    void CheckRestored() { CHECK(BR0 == 0x149U); CHECK(GPIO == 0xA1U); CHECK(!AutoSelect && !Erasing && !Armed && !Bypass && !BypassReset); }
     auto FlashWrites() const
     {
         auto result = Writes;
@@ -200,23 +211,91 @@ int main()
         for (auto length : {0U, 1U, 3U, 4100U}) CHECK(!service.QueueWrite(0U, data.data(), length, done));
         CHECK(!service.QueueWrite(0U, nullptr, 4U, done)); CHECK(io.Writes.empty());
     });
-    test("program uses word unlock sequence and copies queued data", [] {
+    test("program uses unlock bypass and copies queued data", [] {
         Device io; Kernel::SHA256 hash; MPC561FlashService service(io,hash); CHECK(service.Probe()); io.Writes.clear();
         Bytes data = {0x12,0x34,0x56,0x78}; bool complete = false;
         CHECK(service.QueueWrite(0x1000, data.data(), 4U, [&](bool ok) { CHECK(ok); complete = true; }));
         data.assign(4U, 0U); CHECK(!complete); Drain(service);
         CHECK(complete && io.Read32(0x1000U) == 0x12345678U); io.CheckRestored();
         const std::vector<std::pair<std::uint32_t, std::uint32_t>> expected = {
-            {0x1554U,0xAAU},{0xAA8U,0x55U},{0x1554U,0xA0U},{0x1000U,0x12345678U},{0U,0xF0U}};
+            {0x1554U,0xAAU},{0xAA8U,0x55U},{0x1554U,0x20U},
+            {0U,0xA0U},{0x1000U,0x12345678U},{0U,0x90U},{0U,0U},{0U,0xF0U}};
+        CHECK(io.FlashWrites() == expected);
+    });
+    test("bypass enters once per chunk and treats command-like values as data", [] {
+        Device io; Kernel::SHA256 hash; MPC561FlashService service(io,hash);
+        CHECK(service.Probe()); io.Writes.clear();
+        const Bytes data = {0,0,0,0x90, 0,0,0,0, 0,0,0,0xA0, 0,0,0,0xF0};
+        unsigned completed = 0;
+        for (unsigned chunk = 0; chunk < 2; ++chunk)
+            CHECK(service.QueueWrite(chunk * 16U, data.data(), data.size(),
+                [&](bool ok) { CHECK(ok); io.CheckRestored(); ++completed; }));
+        Drain(service);
+        CHECK(service.Ready() && completed == 2U && io.Programs == 8U);
+        CHECK(std::equal(data.begin(), data.end(), io.Memory.begin()));
+        CHECK(std::equal(data.begin(), data.end(), io.Memory.begin() + 16));
+        CHECK(io.FlashWrites().size() == 2U * (3U + 2U * 4U + 2U + 1U));
+    });
+    test("unchanged words never enter bypass or issue program commands", [] {
+        Device io; Kernel::SHA256 hash; MPC561FlashService service(io,hash);
+        CHECK(service.Probe()); io.Writes.clear();
+        const Bytes data(16U, 0xFFU); bool complete = false;
+        CHECK(service.QueueWrite(0U, data.data(), data.size(),
+            [&](bool ok) { CHECK(ok); complete = true; }));
+        Drain(service);
+        CHECK(complete && io.Programs == 0U); io.CheckRestored();
+        const std::vector<std::pair<std::uint32_t,std::uint32_t>> expected = {{0U,0xF0U}};
         CHECK(io.FlashWrites() == expected);
     });
     test("program failure cancels queued work and restores protection", [] {
         Device io; io.ProgramTimeout = true; Kernel::SHA256 hash; MPC561FlashService service(io,hash);
         Bytes data(4U, 0U); unsigned failures = 0;
-        for (unsigned i = 0; i < 2U; ++i)
+        for (unsigned i = 0; i < service.ProgramQueueSlots; ++i)
             CHECK(service.QueueWrite(0x1000U + i*4U, data.data(), 4U, [&](bool ok) { CHECK(!ok); ++failures; }));
-        CHECK(!service.QueueWrite(0x1008U, data.data(), 4U, [](bool) {}));
-        Drain(service, 2000U); CHECK(failures == 2U && io.Programs == 1U); io.CheckRestored();
+        CHECK(!service.QueueWrite(0x1000U + service.ProgramQueueSlots*4U, data.data(), 4U, [](bool) {}));
+        Drain(service, 2000U); CHECK(failures == service.ProgramQueueSlots && io.Programs == 1U); io.CheckRestored();
+    });
+    test("17 write slots buffer a full 64 KiB sector while erase remains active", [] {
+        Device io; io.HoldErase = true; Kernel::SHA256 hash; MPC561FlashService service(io,hash);
+        static_assert(MPC561FlashService::ProgramQueueSlots == 17U);
+        const std::uint8_t id = 8U; const auto block = service.GetBlock(id);
+        std::fill_n(io.Memory.begin()+block.Address,block.Length,0U);
+        Messages messages;
+        CHECK(service.HandleRoutineControl(1U,0xFF01U,&id,1U,Capture(messages)));
+        service.Service(); CHECK(service.FlashBusy());
+        Bytes expected(block.Length);
+        for (unsigned i = 0; i < expected.size(); ++i) expected[i] = static_cast<std::uint8_t>(i*37U+i/256U);
+        unsigned completed = 0, queued = 0;
+        for (unsigned offset = 0; offset < block.Length; offset += 4000U)
+        {
+            const auto length = std::min(4000U,block.Length-offset);
+            const auto sequence = queued++;
+            CHECK(service.QueueWrite(block.Address+offset,expected.data()+offset,length,
+                [&,sequence](bool ok) { CHECK(ok); CHECK(completed++ == sequence); }));
+            service.Service(); CHECK(service.FlashBusy() && completed == 0U && io.Programs == 0U);
+        }
+        CHECK(queued == 17U);
+        CHECK(!service.QueueWrite(block.Address+block.Length,expected.data(),4U,[](bool) {}));
+        io.HoldErase = false; Drain(service);
+        CHECK(service.Ready() && completed == 17U && io.Erases == 1U); io.CheckRestored();
+        CHECK(std::equal(expected.begin(),expected.end(),io.Memory.begin()+block.Address));
+        const auto records = Inventory(service); CheckDigest(records[id],io,id);
+    });
+    test("write queue wraps while requests remain pending and preserves callback order", [] {
+        Device io; Kernel::SHA256 hash; MPC561FlashService service(io,hash);
+        unsigned completed = 0;
+        auto queue = [&](unsigned sequence) {
+            const Bytes data = {0x12U,0x34U,0x56U,static_cast<std::uint8_t>(sequence)};
+            CHECK(service.QueueWrite(0x1000U+sequence*4U,data.data(),data.size(),
+                [&,sequence](bool ok) { CHECK(ok); CHECK(completed++ == sequence); }));
+        };
+        for (unsigned i = 0; i < service.ProgramQueueSlots; ++i) queue(i);
+        while (completed < 3U) service.Service();
+        for (unsigned i = 17U; i < 20U; ++i) queue(i);
+        const Bytes extra(4U,0U);
+        CHECK(!service.QueueWrite(0x2000U,extra.data(),extra.size(),[](bool) {}));
+        Drain(service); CHECK(service.Ready() && completed == 20U); io.CheckRestored();
+        for (unsigned i = 0; i < 20U; ++i) CHECK(io.Read32(0x1000U+i*4U) == (0x12345600U|i));
     });
     test("zero-to-one programming fails without issuing a program command", [] {
         Device io; std::fill_n(io.Memory.begin()+0x1000U,4U,0U); Kernel::SHA256 hash; MPC561FlashService service(io,hash);

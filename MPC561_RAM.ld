@@ -101,3 +101,5 @@ ASSERT(__CALRAM_END <= __HEAP, "SHA-256 code overlaps heap")
 ASSERT(__SP_INIT == ORIGIN(CALRAM) + LENGTH(CALRAM), "Stack must end at top of CALRAM")
 ASSERT(_start == ORIGIN(EXTERNAL_RAM), "Entry point must match the external RAM load address")
 ASSERT(__CALRAM_END <= ORIGIN(CALRAM) + LENGTH(CALRAM), "SHA-256 exceeds kernel CALRAM")
+
+ASSERT(__BSS_END <= __RAM_END, "Static kernel data exceeds external RAM")

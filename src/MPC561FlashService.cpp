@@ -52,6 +52,14 @@ namespace E38
     void MPC561FlashService::RestoreReadMode()
     {
         if (!_commandMode) return;
+        if (_unlockBypass)
+        {
+            // F0 alone does not exit unlock-bypass mode.
+            _io.Write32(0U, 0x90U);
+            _io.Write32(0U, 0x00U);
+            _io.Synchronize();
+            _unlockBypass = false;
+        }
         _io.Write32(0U, 0xF0U);
         _io.Synchronize();
         _io.Write32(BR0, _savedBR0);
@@ -88,11 +96,11 @@ namespace E38
     bool MPC561FlashService::QueueWrite(std::uint32_t address, const std::uint8_t* data,
                                        std::size_t length, E78::UDSFlashWriteCompletion completion)
     {
-        if (_failed || _inventory || _programCount == 2U || !data || !completion ||
+        if (_failed || _inventory || _programCount == ProgramQueueSlots || !data || !completion ||
             length == 0U || length > MaximumWriteLength || (address & 3U) || (length & 3U) ||
             address >= FlashSize || length > FlashSize - address)
             return false;
-        auto& request = _programs[(_programHead + _programCount) % 2U];
+        auto& request = _programs[(_programHead + _programCount) % ProgramQueueSlots];
         request.Address = address;
         request.Length = length;
         request.Sequence = _nextSequence++;
@@ -169,7 +177,7 @@ namespace E38
         while (_programCount)
         {
             auto completion = std::move(_programs[_programHead].Completion);
-            _programHead = (_programHead + 1U) % 2U;
+            _programHead = (_programHead + 1U) % ProgramQueueSlots;
             --_programCount;
             completion(false);
         }
@@ -194,7 +202,7 @@ namespace E38
             const auto& request = _programs[_programHead];
             CompleteWrite(request.Address, static_cast<std::uint32_t>(request.Length));
             auto completion = std::move(_programs[_programHead].Completion);
-            _programHead = (_programHead + 1U) % 2U;
+            _programHead = (_programHead + 1U) % ProgramQueueSlots;
             --_programCount;
             completion(true);
         }
@@ -220,7 +228,12 @@ namespace E38
             if ((current & _word) != _word) { Finish(false); return; }
             if (current != _word)
             {
-                Unlock(0xA0U);
+                if (!_unlockBypass)
+                {
+                    Unlock(0x20U);
+                    _unlockBypass = true;
+                }
+                _io.Write32(0U, 0xA0U);
                 _io.Write32(address, _word);
                 _io.Synchronize();
                 _pollsRemaining = ProgramPollLimit;
@@ -307,7 +320,7 @@ namespace E38
         const auto block = GetBlock(index);
         for (std::size_t i = 0; i < _programCount; ++i)
         {
-            const auto& request = _programs[(_programHead + i) % 2U];
+            const auto& request = _programs[(_programHead + i) % ProgramQueueSlots];
             if (request.Address < block.Address + block.Length &&
                 request.Address + request.Length > block.Address) return true;
         }

@@ -193,9 +193,14 @@ Unmapped bytes return `0xFF`.
 
 `0x34` downloads and `0x36` transfer blocks program the external flash range.
 Addresses and decoded lengths must be four-byte aligned; data is assembled in
-big-endian word order. Raw and independent LZ4 transfers are supported. Two
-copied buffers queue incoming writes; `0x37` remains busy until physical writes
-finish, and reports a programming failure if any queued write failed.
+big-endian word order. Raw and independent LZ4 transfers are supported. Incoming writes are copied
+into a static queue. The flash writer has 17 total slots of
+4,096 bytes each in external RAM (69,632 bytes of payload capacity plus request
+metadata). WiCAN's 4,000-byte chunks fit a full 64 KiB sector in 17 requests,
+allowing the sector to be buffered during erase. The active program request
+counts toward the 17 slots. When full, the queue returns busy for retry.
+`0x37` remains busy until physical writes finish, and reports a programming
+failure if any queued write failed.
 
 Routine `0xFF00` (start, no options) streams 46 SHA-256 sector records in the
 same format as the E78/E92 kernels. Routine `0xFF01` (start, one sector ID byte)
@@ -205,8 +210,9 @@ The service checks AMD manufacturer `01`, device `7E`, and extended ID `08`
 with boot variant `00`/`01` before enabling this geometry. Other devices are
 rejected without issuing erase/program commands.
 
-The implementation follows the x32 commands in the inspected PCMHammer
-`Kernel-E38.bin`: unlock addresses `0x1554`/`0xAA8`, word program `AA/55/A0`,
+The implementation uses x32 command addressing from the inspected PCMHammer
+`Kernel-E38.bin`, with AM29BDD160G unlock-bypass programming: unlock addresses `0x1554`/`0xAA8`, unlock-bypass entry `AA/55/20` once per write chunk,
+word program `A0/data`, bypass exit `90/00`,
 and sector erase `AA/55/80/AA/55/30`. It controls `BR0[WP]` and SGPIOC4 during
 operations, returns the flash to read mode with `F0`, and restores the saved
 controller/GPIO state on success or failure. Programming verifies each word;
