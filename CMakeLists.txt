@@ -59,8 +59,8 @@ target_link_options(firmware.elf PRIVATE
     "-T${MPC561_LINKER_SCRIPT}")
 target_link_libraries(firmware.elf EmbeddedIOServices)
 
-set(HEX_FILE "${CMAKE_CURRENT_BINARY_DIR}/Kernel-MPC561.hex")
-set(BIN_FILE "${CMAKE_CURRENT_BINARY_DIR}/Kernel-MPC561.bin")
+set(HEX_FILE "${CMAKE_CURRENT_BINARY_DIR}/Kernel-E38.hex")
+set(BIN_FILE "${CMAKE_CURRENT_BINARY_DIR}/Kernel-E38.bin")
 add_custom_command(TARGET firmware.elf POST_BUILD
     COMMAND "${CMAKE_OBJCOPY}" -O ihex $<TARGET_FILE:firmware.elf> "${HEX_FILE}"
     COMMAND "${CMAKE_OBJCOPY}" -O binary $<TARGET_FILE:firmware.elf> "${BIN_FILE}"

@@ -45,7 +45,7 @@ cmake --preset MPC561-Release \
 Outputs under `build/MPC561-Release/`:
 
 - `firmware.elf` and `firmware.map`
-- `Kernel-MPC561.bin` and `Kernel-MPC561.hex`
+- `Kernel-E38.bin` and `Kernel-E38.hex`
 
 ## Board configuration still needed
 
