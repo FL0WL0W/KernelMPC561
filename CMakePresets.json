@@ -1,0 +1,32 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 4,
+    "minor": 0,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "MPC561-Release",
+      "displayName": "MPC561 Clang Release",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "${sourceDir}/toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_FLAGS_RELEASE": "-mcpu=rcpu -Oz -DNDEBUG -Wall -Wextra",
+        "CMAKE_CXX_FLAGS_RELEASE": "-mcpu=rcpu -Oz -DNDEBUG -flto=full -Wall -Wextra",
+        "CMAKE_ASM_FLAGS_RELEASE": "-mcpu=rcpu",
+        "CMAKE_EXE_LINKER_FLAGS_RELEASE": "-flto=full -Wl,--gc-sections -Wl,-Map,firmware.map",
+        "CMAKE_CXX_EXTENSIONS": "OFF",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "MPC561-Release",
+      "configurePreset": "MPC561-Release"
+    }
+  ]
+}
