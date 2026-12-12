@@ -19,6 +19,7 @@ namespace E38
         virtual const volatile std::uint8_t* ReadPointer(std::uint32_t address) = 0;
         virtual void Write8(std::uint32_t address, std::uint8_t value) = 0;
         virtual void Synchronize() = 0;
+        virtual std::uint32_t ReadTimebase() = 0;
     };
 
     class MPC561FlashHardware final : public MPC561FlashIO
@@ -30,6 +31,7 @@ namespace E38
         const volatile std::uint8_t* ReadPointer(std::uint32_t address) override;
         void Write8(std::uint32_t address, std::uint8_t value) override;
         void Synchronize() override;
+        std::uint32_t ReadTimebase() override;
     };
 
     class MPC561FlashService final
@@ -83,7 +85,7 @@ namespace E38
         std::uint8_t _savedGPIO = 0;
         bool _commandMode = false, _probed = false, _supported = false;
         bool _failed = false, _wordPending = false, _unlockBypass = false;
-        std::uint32_t _word = 0, _pollsRemaining = 0;
+        std::uint32_t _word = 0, _pollsRemaining = 0, _eraseStarted = 0;
         std::size_t _offset = 0, _statusCalls = 0;
         bool _inventory = false;
         std::uint8_t _inventoryBlock = 0;

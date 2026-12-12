@@ -6,8 +6,18 @@ namespace
 {
     constexpr std::uint32_t BR0 = 0x002FC100U;
     constexpr std::uint32_t GPIO = 0x002FC028U;
+#if defined(ECU_E67)
+    // SGPIOC4 and SGPIOC5 are outputs in the E67 bootloader.
+    constexpr std::uint8_t FlashWriteGPIOMask = 0x0CU;
+#else
+    constexpr std::uint8_t FlashWriteGPIOMask = 0x08U;
+#endif
     constexpr std::uint32_t ProgramPollLimit = 100000U;
     constexpr std::uint32_t ErasePollLimit = 5000000U;
+    constexpr std::uint32_t DQ5 = 0x20U;
+    constexpr std::uint32_t DQ6 = 0x40U;
+    // Allow 100 us for the device's 80 us sector-selection window.
+    constexpr std::uint32_t EraseSelectionTicks = (MPC561_TIMEBASE_HZ + 9999ULL) / 10000ULL;
 
     std::uint32_t BigEndian32(const std::uint8_t* p)
     {
@@ -45,7 +55,7 @@ namespace E38
         _savedGPIO = _io.Read8(GPIO);
         _commandMode = true;
         _io.Write32(BR0, _savedBR0 & ~0x100U);
-        _io.Write8(GPIO, static_cast<std::uint8_t>(_savedGPIO | 8U));
+        _io.Write8(GPIO, static_cast<std::uint8_t>(_savedGPIO | FlashWriteGPIOMask));
         _io.Synchronize();
     }
 
@@ -260,22 +270,35 @@ namespace E38
         const auto block = GetBlock(request.Block);
         if (_operation == Operation::Erase)
         {
+            if (static_cast<std::uint32_t>(_io.ReadTimebase() - _eraseStarted) < EraseSelectionTicks)
+                return;
+
             for (unsigned i = 0; i < 64U; ++i)
             {
-                const auto value = _io.Read32(block.Address);
-                if (value == 0xFFFFFFFFU)
+                const auto first = _io.Read32(block.Address);
+                const auto second = _io.Read32(block.Address);
+                if (((first ^ second) & DQ6) != 0U)
                 {
-                    // Restore array reads, then verify the entire sector.
-                    _io.Write32(0U, 0xF0U);
-                    _io.Synchronize();
-                    _operation = Operation::VerifyErase;
-                    _offset = 0;
-                    break;
+                    if ((second & DQ5) == 0U)
+                    {
+                        if (--_pollsRemaining == 0U) { Finish(false); return; }
+                        continue;
+                    }
+
+                    // DQ6 can stop toggling just as DQ5 becomes set.
+                    const auto checkFirst = _io.Read32(block.Address);
+                    const auto checkSecond = _io.Read32(block.Address);
+                    if (((checkFirst ^ checkSecond) & DQ6) != 0U)
+                    { Finish(false); return; }
                 }
-                if ((value & 0x00200020U) != 0U &&
-                    _io.Read32(block.Address) != 0xFFFFFFFFU)
-                { Finish(false); return; }
-                if (--_pollsRemaining == 0U) { Finish(false); return; }
+
+                // A stopped toggle also occurs if an erase was rejected.
+                // Verify every word in array mode before reporting success.
+                _io.Write32(0U, 0xF0U);
+                _io.Synchronize();
+                _operation = Operation::VerifyErase;
+                _offset = 0;
+                break;
             }
         }
         if (_operation == Operation::VerifyErase)
@@ -420,6 +443,7 @@ namespace E38
             _io.Write32(0x0AA8U, 0x55U);
             _io.Write32(GetBlock(_erases[_eraseHead].Block).Address, 0x30U);
             _io.Synchronize();
+            _eraseStarted = _io.ReadTimebase();
         }
         else { _operation = Operation::Program; _wordPending = false; }
     }

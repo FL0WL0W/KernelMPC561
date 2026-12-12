@@ -33,10 +33,10 @@ set(EmbeddedIOServiceHardwareAbstraction_SRCS
 )
 
 # The loader must configure the external memory controller before entry.
-set(MPC561_RAM_ORIGIN "0x00240000" CACHE STRING "E38 external 128 KB RAM base and entry address")
+set(MPC561_RAM_ORIGIN "0x00240000" CACHE STRING "External 128 KB RAM base and entry address")
 set(MPC561_SYSTEM_CLOCK_HZ "40000000" CACHE STRING "Inherited IMB3 clock in Hz")
 set(MPC561_CAN_MODULE "0" CACHE STRING "TouCAN module: 0=A, 1=B, 2=C")
-set(MPC561_TIMEBASE_HZ "1000000" CACHE STRING "Inherited E38 time-base clock in Hz")
+set(MPC561_TIMEBASE_HZ "1000000" CACHE STRING "Inherited time-base clock in Hz")
 set_property(CACHE MPC561_CAN_MODULE PROPERTY STRINGS 0 1 2)
 
 include_directories(${CMAKE_SOURCE_DIR}/include)
@@ -45,26 +45,49 @@ file(GLOB_RECURSE SRCS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/*.cpp)
 set_source_files_properties(src/SHA256.cpp PROPERTIES COMPILE_OPTIONS "-O3;-fno-lto")
 
 set(MPC561_LINKER_SCRIPT "${CMAKE_SOURCE_DIR}/MPC561_RAM.ld")
-add_executable(firmware.elf ${EmbeddedIOServiceHardwareAbstraction_SRCS} ${SRCS} startup_mpc561.S)
-set_property(TARGET firmware.elf PROPERTY LINK_DEPENDS ${MPC561_LINKER_SCRIPT})
-target_compile_definitions(firmware.elf PRIVATE MPC561
-    MPC561_SYSTEM_CLOCK_HZ=${MPC561_SYSTEM_CLOCK_HZ}
-    MPC561_TIMEBASE_HZ=${MPC561_TIMEBASE_HZ}
-    MPC561_CAN_MODULE=${MPC561_CAN_MODULE})
-# Address zero is valid memory-mapped external flash on this target.
-target_compile_options(firmware.elf PRIVATE
-    "$<$<COMPILE_LANGUAGE:C,CXX>:-fno-delete-null-pointer-checks>")
-target_link_options(firmware.elf PRIVATE
-    "LINKER:--defsym,MPC561_RAM_ORIGIN=${MPC561_RAM_ORIGIN}"
-    "-T${MPC561_LINKER_SCRIPT}")
-target_link_libraries(firmware.elf EmbeddedIOServices)
+set(KERNEL_VARIANTS "E38;E67" CACHE STRING "Kernel variants to build: E38, E67, or both")
+set(selected_variants ${KERNEL_VARIANTS})
+if(NOT selected_variants)
+    message(FATAL_ERROR "KERNEL_VARIANTS must select E38, E67, or both")
+endif()
+list(REMOVE_DUPLICATES selected_variants)
 
-set(HEX_FILE "${CMAKE_CURRENT_BINARY_DIR}/Kernel-E38.hex")
-set(BIN_FILE "${CMAKE_CURRENT_BINARY_DIR}/Kernel-E38.bin")
-add_custom_command(TARGET firmware.elf POST_BUILD
-    COMMAND "${CMAKE_OBJCOPY}" -O ihex $<TARGET_FILE:firmware.elf> "${HEX_FILE}"
-    COMMAND "${CMAKE_OBJCOPY}" -O binary $<TARGET_FILE:firmware.elf> "${BIN_FILE}"
-    COMMAND "${CMAKE_SIZE}" $<TARGET_FILE:firmware.elf>
-    BYPRODUCTS "${HEX_FILE}" "${BIN_FILE}"
-    VERBATIM
-)
+foreach(variant IN LISTS selected_variants)
+    if(variant STREQUAL "E38")
+        set(kernel_target firmware.elf)
+        set(kernel_dir "${CMAKE_CURRENT_BINARY_DIR}")
+    elseif(variant STREQUAL "E67")
+        set(kernel_target firmware-e67.elf)
+        set(kernel_dir "${CMAKE_CURRENT_BINARY_DIR}/E67")
+    else()
+        message(FATAL_ERROR "Unknown kernel variant: ${variant}")
+    endif()
+
+    file(MAKE_DIRECTORY "${kernel_dir}")
+    add_executable(${kernel_target} ${EmbeddedIOServiceHardwareAbstraction_SRCS} ${SRCS} startup_mpc561.S)
+    set_target_properties(${kernel_target} PROPERTIES
+        LINK_DEPENDS "${MPC561_LINKER_SCRIPT}"
+        RUNTIME_OUTPUT_DIRECTORY "${kernel_dir}"
+        OUTPUT_NAME firmware.elf)
+    target_compile_definitions(${kernel_target} PRIVATE MPC561 ECU_${variant}
+        MPC561_SYSTEM_CLOCK_HZ=${MPC561_SYSTEM_CLOCK_HZ}
+        MPC561_TIMEBASE_HZ=${MPC561_TIMEBASE_HZ}
+        MPC561_CAN_MODULE=${MPC561_CAN_MODULE})
+    # Address zero is valid memory-mapped external flash on this target.
+    target_compile_options(${kernel_target} PRIVATE
+        "$<$<COMPILE_LANGUAGE:C,CXX>:-fno-delete-null-pointer-checks>")
+    target_link_options(${kernel_target} PRIVATE
+        "LINKER:--defsym,MPC561_RAM_ORIGIN=${MPC561_RAM_ORIGIN}"
+        "LINKER:-Map,${kernel_dir}/firmware.map"
+        "-T${MPC561_LINKER_SCRIPT}")
+    target_link_libraries(${kernel_target} EmbeddedIOServices)
+
+    set(hex_file "${kernel_dir}/Kernel-${variant}.hex")
+    set(bin_file "${kernel_dir}/Kernel-${variant}.bin")
+    add_custom_command(TARGET ${kernel_target} POST_BUILD
+        COMMAND "${CMAKE_OBJCOPY}" -O ihex $<TARGET_FILE:${kernel_target}> "${hex_file}"
+        COMMAND "${CMAKE_OBJCOPY}" -O binary $<TARGET_FILE:${kernel_target}> "${bin_file}"
+        COMMAND "${CMAKE_SIZE}" $<TARGET_FILE:${kernel_target}>
+        BYPRODUCTS "${hex_file}" "${bin_file}"
+        VERBATIM)
+endforeach()

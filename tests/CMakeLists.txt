@@ -8,7 +8,7 @@ add_executable(MPC561FlashTests FlashServiceTests.cpp
     ../libs/EmbeddedIOServices/src/CommunicationService.cpp)
 target_include_directories(MPC561FlashTests PRIVATE ../include ../libs/EmbeddedIOServices/include)
 target_compile_features(MPC561FlashTests PRIVATE cxx_std_17)
-target_compile_definitions(MPC561FlashTests PRIVATE MPC561)
+target_compile_definitions(MPC561FlashTests PRIVATE MPC561 MPC561_TIMEBASE_HZ=1000000)
 target_compile_options(MPC561FlashTests PRIVATE -Wall -Wextra)
 add_test(NAME MPC561FlashTests COMMAND MPC561FlashTests)
 

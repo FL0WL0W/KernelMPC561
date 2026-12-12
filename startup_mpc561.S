@@ -110,81 +110,6 @@ KernelReturned:
     b       KernelReturned
     .size _start, .-_start
 
-FeedWatchdog:
-    lis     31, 0x30
-
-    # Internal watchdog service.
-    li      10, 0x556c
-    sth     10, -0x3ff2(31)
-    li      12, 0
-    ori     12, 12, 0xaa39
-    sth     12, -0x3ff2(31)
-
-    # QSPI transmit data.
-    li      10, 0x6a00
-    sth     10, 0x5180(31)
-    li      4, 0
-    sth     4, 0x5182(31)
-    li      10, 0x5400
-    sth     10, 0x5184(31)
-    sth     4, 0x5186(31)
-    sth     4, 0x5188(31)
-    sth     4, 0x518a(31)
-    sth     4, 0x518c(31)
-
-    # QSPI command RAM.
-    li      4, 0xd1
-    stb     4, 0x51c0(31)
-    li      5, 0xff
-    stb     5, 0x51c1(31)
-    li      12, 0xc1
-    stb     12, 0x51c2(31)
-    stb     5, 0x51c3(31)
-    stb     4, 0x51c4(31)
-    stb     4, 0x51c5(31)
-    stb     4, 0x51c6(31)
-
-    # Configure and start QSPI.
-    lhz     0, 0x501a(31)
-    li      4, 0
-    rlwimi  0, 4, 15, 16, 16
-    sth     0, 0x501a(31)
-    lbz     5, 0x5015(31)
-    li      11, 0x7b
-    rlwinm  5, 5, 0, 24, 24
-    ori     5, 5, 0x78
-    stb     5, 0x5015(31)
-    stb     11, 0x5016(31)
-    li      9, 0xfe
-    stb     9, 0x5017(31)
-    lis     11, 0
-    ori     11, 11, 0x8004
-    sth     11, 0x5018(31)
-    li      9, 0
-    stb     9, 0x501e(31)
-    li      11, 0x600
-    sth     11, 0x501c(31)
-    lbz     0, 0x501f(31)
-    rlwimi  0, 4, 7, 24, 24
-    stb     0, 0x501f(31)
-    li      12, 0
-    ori     12, 12, 0x8c01
-    sth     12, 0x501a(31)
-
-.LFeedWatchdogWait:
-    lbz     11, 0x501f(31)
-    rlwinm. 11, 11, 25, 31, 31
-    beq     .LFeedWatchdogWait
-
-    # Stop QSPI and clear completion.
-    lhz     0, 0x501a(31)
-    rlwimi  0, 9, 15, 16, 16
-    sth     0, 0x501a(31)
-    lbz     0, 0x501f(31)
-    rlwimi  0, 9, 7, 24, 24
-    stb     0, 0x501f(31)
-    blr
-
     .balign 4
     .globl MPC561ReadTimebase
     .type MPC561ReadTimebase, @function
@@ -200,7 +125,7 @@ MPC561ReadTimebase:
     .globl ExitToBootloaderUploadRoutine
     .type ExitToBootloaderUploadRoutine, @function
 ExitToBootloaderUploadRoutine:
-    # Same exported programming entry used by E38 application 0x00159260.
+    # E38 and E67 export their programming entry at ROM 0x0000BFA0.
     # ROM initializes its working RAM and CAN state; discard kernel frames.
     li      3, 0
     mtspr   81, 3
@@ -209,7 +134,11 @@ ExitToBootloaderUploadRoutine:
     addi    1, 1, -16
     li      2, 0
     lis     13, 0x3f
+#if defined(ECU_E67)
+    ori     13, 13, 0x7500       # E67 ROM initializes r13 at 0x350.
+#else
     ori     13, 13, 0xe800
+#endif
     lis     12, 1
     lwz     12, -0x4060(12)      # Application API pointer at ROM 0x0000BFA0.
     mtctr   12

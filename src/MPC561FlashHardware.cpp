@@ -1,5 +1,7 @@
 #include "MPC561FlashService.h"
 
+extern "C" std::uint32_t MPC561ReadTimebase();
+
 namespace E38
 {
     std::uint32_t MPC561FlashHardware::Read32(std::uint32_t address)
@@ -32,5 +34,10 @@ namespace E38
     void MPC561FlashHardware::Synchronize()
     {
         asm volatile("sync\nisync" ::: "memory");
+    }
+
+    std::uint32_t MPC561FlashHardware::ReadTimebase()
+    {
+        return MPC561ReadTimebase();
     }
 }

@@ -1,6 +1,6 @@
 # KernelMPC561
 
-Memory read kernel derived from KernelMPC5566, compiled for LLVM `-mcpu=rcpu`
+RAM kernel for E38 and E67 derived from KernelMPC5566, compiled for LLVM `-mcpu=rcpu`
 (`powerpc-none-eabi`, big endian). The upload image and static BSS reside in
 external **128 KB RAM**. The kernel owns all **32 KiB CALRAM** after startup:
 SHA-256 code/constants are copied there from the upload, the heap reserves
@@ -11,7 +11,7 @@ ID `0x7E8`, and sends the inherited `0x99` ready response. The CAN service suppo
 all three modules; set `MPC561_CAN_MODULE` to `0`, `1`, or `2` for A, B, or C.
 CAN C also requires board-specific pin multiplexing to be set by the loader.
 
-The E38 read-only memory map includes 2 MiB of external flash at
+The E38 and E67 read memory map includes 2 MiB of external flash at
 `0x00000000`–`0x001FFFFF`, 128 KiB of external RAM at
 `0x00240000`–`0x0025FFFF`, and internal RAM at `0x003F8000`–`0x003FFFFF`.
 Flash programming is provided by `E38::MPC561FlashService` for AM29BDD160G devices.
@@ -46,6 +46,16 @@ Outputs under `build/MPC561-Release/`:
 
 - `firmware.elf` and `firmware.map`
 - `Kernel-E38.bin` and `Kernel-E38.hex`
+- `E67/Kernel-E67.bin`, `E67/Kernel-E67.hex`, `E67/firmware.elf`, and `E67/firmware.map`
+
+The default builds both. Set `-DKERNEL_VARIANTS=E38` or `-DKERNEL_VARIANTS=E67`
+to select one variant.
+
+The supplied E67 bootloader maps CS2 at `0x00240000` with the same 128 KiB
+window as E38. Its flash identification routine uses the same
+`AA/55/90` sequence at `0x1554` and `0x0AA8`. Both kernels use the existing
+flash service, which checks the device ID before accepting erase or program
+commands.
 
 ## Board configuration still needed
 
@@ -90,7 +100,9 @@ The assembly handoff disables interrupts, discards kernel frames, sets
 pointer without returning. ROM stops/reconfigures peripherals, clears its
 working state at `0x003FE904`–`0x003FEA05`, initializes CAN/programming state,
 and starts its receiver. Those bootloader routines resume watchdog ownership.
-No saved kernel or bootloader call frame is required. Re-entry is rejected while
+E67 uses the same API slot, which points to `0x00007B98` in the supplied
+image. Its handoff uses the stock E67 `r13 = 0x003F7500` and the same stack
+top as E38. No saved kernel or bootloader call frame is required. Re-entry is rejected while
 flash command mode or queued download writes remain active.
 
 Startup references extracted from `CW_MCU_v11.1_b181224_PE_Offline.exe`:
@@ -158,7 +170,7 @@ LLVM currently assembles the mnemonic as `mfspr 268`, which fails on this ECU.
 The shorter interval leaves more watchdog margin while CAN callbacks prepare
 large upload responses.
 The default 1 MHz time base follows the inherited E38 PLL x10/TBS=0 clock setup;
-set `MPC561_TIMEBASE_HZ` if that setup changes.
+set `MPC561_TIMEBASE_HZ` if that setup changes. E67 uses the same kernel clock defaults.
 
 E38 QSPI uses 16-bit words, MSB first, mode 0, 5 MHz at the default IMB3 clock,
 300 ns select setup, and 800 ns transfer delay. Active-low PCS mask `0xE`
@@ -167,6 +179,8 @@ ON device's rolling profile: each watchdog transfer sends one phase word and
 two zero tail words. Successive transfers alternate `6A00 0000 0000` and
 `5400 0000 0000`, starting with `6A00`. QSPI commands `F1 F1 71` hold chip
 select across the three words and release it at the end of each transfer.
+E67 uses the same watchdog words and QSPI timing with PCS mask `0x1`
+(ROM command bytes `DE` and `CE` at `0x37DC` and `0x37F4`).
 The ON device implementation matches MPC5566, with an additional constructor
 parameter for the previous watchdog word. Its default seed remains `6A2C`;
 the E38 kernel supplies `5400`.

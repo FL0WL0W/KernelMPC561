@@ -23,6 +23,9 @@ struct Device : E38::MPC561FlashIO
     bool EraseTimeout = false, EraseError = false, PartialErase = false;
     bool Erasing = false, Bypass = false, BypassReset = false, HoldErase = false;
     unsigned EraseStage = 0;
+    std::uint32_t Timebase = 0, TimeStep = 100;
+    unsigned EraseStatusReads = 0, DelayedEraseReads = 0;
+    std::uint32_t EraseAddress = 0, EraseCommandTime = 0;
     unsigned Programs = 0, Erases = 0;
     unsigned HashReads[MPC561FlashService::BlockCount] = {};
     unsigned FlashByteReads = 0;
@@ -37,8 +40,21 @@ struct Device : E38::MPC561FlashIO
             if (address == 0x38U) return Extended;
             if (address == 0x3CU) return 1U;
         }
-        if (Erasing && EraseError) return 0x00200020U;
-        if (Erasing && (EraseTimeout || HoldErase)) return 0U;
+        const bool selectingSector = DelayedEraseReads && Timebase - EraseCommandTime < 100U;
+        if (Erasing && !selectingSector && (EraseError || EraseTimeout || HoldErase || DelayedEraseReads))
+        {
+            const auto toggle = (EraseStatusReads++ & 1U) ? 0x40U : 0U;
+            if (DelayedEraseReads && --DelayedEraseReads == 0U)
+            {
+                for (unsigned i = 0; i < MPC561FlashService::BlockCount; ++i)
+                {
+                    const auto block = MPC561FlashService::GetBlock(i);
+                    if (block.Address == EraseAddress)
+                        std::fill_n(Memory.begin() + block.Address, block.Length, 0xFFU);
+                }
+            }
+            return toggle | (EraseError ? 0x20U : 0U);
+        }
         CHECK(address <= Memory.size() - 4U);
         return (std::uint32_t(Memory[address]) << 24U) |
                (std::uint32_t(Memory[address + 1]) << 16U) |
@@ -50,7 +66,11 @@ struct Device : E38::MPC561FlashIO
         Writes.push_back({address, value});
         if (address == 0x2FC100U) { BR0 = value; return; }
         CHECK((BR0 & 0x100U) == 0U);
-        CHECK((GPIO & 8U) != 0U);
+#if defined(ECU_E67)
+        CHECK(GPIO == 0xADU);
+#else
+        CHECK(GPIO == 0xA9U);
+#endif
         if (Armed)
         {
             Armed = false;
@@ -77,12 +97,14 @@ struct Device : E38::MPC561FlashIO
         {
             ++Erases;
             Erasing = true;
+            EraseAddress = address;
+            EraseCommandTime = Timebase;
             EraseStage = 0U;
             for (unsigned i = 0; i < MPC561FlashService::BlockCount; ++i)
             {
                 const auto block = MPC561FlashService::GetBlock(i);
                 if (block.Address != address) continue;
-                if (!EraseTimeout && !EraseError)
+                if (!EraseTimeout && !EraseError && !DelayedEraseReads)
                     std::fill_n(Memory.begin() + address, PartialErase ? 4U : block.Length, 0xFFU);
                 return;
             }
@@ -118,6 +140,7 @@ struct Device : E38::MPC561FlashIO
     void Write8(std::uint32_t address, std::uint8_t value) override
     { CHECK(address == 0x2FC028U); GPIO = value; }
     void Synchronize() override {}
+    std::uint32_t ReadTimebase() override { return Timebase += TimeStep; }
     void CheckRestored() { CHECK(BR0 == 0x149U); CHECK(GPIO == 0xA1U); CHECK(!AutoSelect && !Erasing && !Armed && !Bypass && !BypassReset); }
     auto FlashWrites() const
     {
@@ -314,6 +337,27 @@ int main()
             {0x1554U,0xAAU},{0xAA8U,0x55U},{0x1554U,0x80U},
             {0x1554U,0xAAU},{0xAA8U,0x55U},{0x10000U,0x30U},{0U,0xF0U},{0U,0xF0U}};
         CHECK(io.FlashWrites() == expected);
+    });
+    test("erase waits past selection and polls a sector with an already-blank first word", [] {
+        Device io;
+        io.TimeStep = 25U;
+        io.DelayedEraseReads = 130U;
+        const auto sector = MPC561FlashService::GetBlock(1U);
+        std::fill_n(io.Memory.begin() + sector.Address + 4U, sector.Length - 4U, 0U);
+        Kernel::SHA256 hash;
+        MPC561FlashService service(io, hash);
+        Messages messages;
+        std::uint8_t block = 1U;
+        CHECK(service.HandleRoutineControl(1U, 0xFF01U, &block, 1U, Capture(messages)));
+        service.Service(); // Send erase command.
+        for (unsigned i = 0; i < 3U; ++i) service.Service();
+        CHECK(io.EraseStatusReads == 0U && service.FlashBusy());
+        service.Service(); // Erase still active after one bounded poll batch.
+        CHECK(io.EraseStatusReads == 128U && service.FlashBusy());
+        CHECK(io.Memory[sector.Address + 4U] == 0U);
+        Drain(service);
+        CHECK(service.Ready() && messages.back().back() == 2U && io.Erases == 1U);
+        io.CheckRestored();
     });
     for (unsigned failure = 0; failure < 3U; ++failure)
         test(failure == 0U ? "erase DQ5 error" : failure == 1U ? "erase timeout" : "partial erase verification", [failure] {
