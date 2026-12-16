@@ -533,6 +533,25 @@ int main()
         CHECK(communication.Replies.back() == Bytes({0x7F,0x10,0x21})); CHECK(exits == 0U);
         busy = false; communication.Request({0x10,2}); CHECK(exits == 1U);
     });
+    test("soft reset rejects busy flash and accepts the command only once", [] {
+        Communication communication;
+        E78::UDSService uds(communication, nullptr, 0U, nullptr, 0U, {}, {});
+        bool busy = true;
+        unsigned accepted = 0;
+        uds.SetResetHandler([&] {
+            if (busy) return false;
+            ++accepted;
+            return true;
+        });
+        communication.Request({0x11}); CHECK(communication.Replies.back() == Bytes({0x7F,0x11,0x13}));
+        communication.Request({0x11,1}); CHECK(communication.Replies.back() == Bytes({0x7F,0x11,0x12}));
+        communication.Request({0x11,3}); CHECK(communication.Replies.back() == Bytes({0x7F,0x11,0x21}));
+        CHECK(accepted == 0U);
+        busy = false;
+        communication.Request({0x11,3});
+        communication.Request({0x11,3});
+        CHECK(accepted == 1U);
+    });
     test("bootloader reentry waits for queued download completion", [] {
         Communication communication; E78::UDSFlashWriteCompletion completion;
         const E78::UDSMemoryRegion write = {0U,MPC561FlashService::FlashSize,true};

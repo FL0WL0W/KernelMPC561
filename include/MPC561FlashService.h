@@ -55,6 +55,7 @@ namespace E38
         void Service();
         bool FlashBusy() const { return _commandMode; }
         bool Ready() const;
+        bool Idle() const;
 
     private:
         enum class Operation { Idle, Program, Erase, VerifyErase };

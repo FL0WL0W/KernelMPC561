@@ -45,7 +45,12 @@ namespace E38
 
     bool MPC561FlashService::Ready() const
     {
-        return !_failed && !_inventory && _operation == Operation::Idle &&
+        return !_failed && Idle();
+    }
+
+    bool MPC561FlashService::Idle() const
+    {
+        return !_inventory && _operation == Operation::Idle &&
                _programCount == 0U && _eraseCount == 0U;
     }
 

@@ -53,12 +53,24 @@ extern "C" int main()
            const std::uint8_t* options, std::size_t length, const E78::UDSSendFunction& send) {
             return flashService.HandleRoutineControl(subFunction, identifier, options, length, send);
         }, [] { return flashService.FlashBusy(); });
+    bool resetAcknowledged = false;
+    uds.SetResetHandler([&] {
+        if (!flashService.Idle() || !isotp->Ready()) return false;
+        const CANData_t reply{{2U, 0x51U, 0x03U}};
+        can.Send({0x7E8U, KernelBus}, reply, 3U, [&] { resetAcknowledged = true; });
+        return true;
+    });
     const std::uint8_t ready[] = {0x99U};
     if (isotp->Ready()) isotp->Send(ready, sizeof(ready));
     StartWatchdogPeriod();
     for (;;)
     {
         can.Poll(KernelCAN);
+        if (resetAcknowledged)
+        {
+            // Stop servicing both the software and board watchdogs.
+            for (;;) asm volatile("" ::: "memory");
+        }
         PollWatchdog();
         if (flashService.FlashBusy() || isotp->Ready())
             flashService.Service();
