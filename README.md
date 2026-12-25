@@ -1,3 +1,5 @@
+# This repository has been archived! Kernels have all been moved to https://github.com/FL0WL0W/BootloaderMPC
+
 # KernelMPC561
 
 RAM kernel for E38 and E67 derived from KernelMPC5566, compiled for LLVM `-mcpu=rcpu`
